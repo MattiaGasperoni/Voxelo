@@ -10,7 +10,7 @@ int main(int argc, char* argv[])
     Eigen::Vector3d p(1.0, 2.0, 3.0);
 
     QMainWindow window;
-    window.setWindowTitle("PointCloud Studio");
+    window.setWindowTitle("Voxelo");
     window.resize(900, 600);
     window.setCentralWidget(new QLabel(
         QString("Setup OK! Eigen vector norm = %1").arg(p.norm()),
