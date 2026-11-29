@@ -1,0 +1,63 @@
+#pragma once
+
+#include "core/PointCloud.h"
+
+#include <QMatrix4x4>
+#include <QOpenGLBuffer>
+#include <QOpenGLFunctions_3_3_Core>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
+#include <QOpenGLWidget>
+#include <QPoint>
+#include <QVector3D>
+#include <QQuaternion>
+
+#include <memory>
+#include <vector>
+
+// Viewer OpenGL 3.3 core con camera orbitale (asse Z verso l'alto).
+//   Tasto sinistro: ruota   |   Destro / centrale: sposta   |   Rotella: zoom
+class PointCloudWidget : public QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
+    Q_OBJECT
+public:
+    explicit PointCloudWidget(QWidget* parent = nullptr);
+    ~PointCloudWidget() override;
+
+    void setPointCloud(const voxelo::PointCloud& cloud);
+    void setPointSize(float pixels);
+    void resetCamera();
+
+protected:
+    void initializeGL() override;
+    void paintGL() override;
+
+    void mousePressEvent(QMouseEvent* e) override;
+    void mouseMoveEvent(QMouseEvent* e) override;
+    void wheelEvent(QWheelEvent* e) override;
+
+private:
+    struct Vertex {
+        float x, y, z;
+        std::uint8_t r, g, b, a;
+    };
+
+    void uploadPending();
+    QMatrix4x4 viewMatrix() const;
+    QVector3D eyePosition() const;
+
+    // GPU
+    std::unique_ptr<QOpenGLShaderProgram> program_;
+    QOpenGLBuffer vbo_{QOpenGLBuffer::VertexBuffer};
+    QOpenGLVertexArrayObject vao_;
+    std::vector<Vertex> pending_; // dati CPU in attesa di upload (serve il contesto GL)
+    bool dirty_{false};
+    int pointCount_{0};
+
+    // Camera
+    QQuaternion rot_; // orientamento della camera
+    float distance_{3.f};
+    float radius_{1.f}; // raggio della sfera che contiene la nuvola
+    QVector3D target_{0.f, 0.f, 0.f};
+    float pointSize_{3.f};
+    QPoint lastPos_;
+};

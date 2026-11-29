@@ -1,21 +1,22 @@
+#include "gui/MainWindow.h"
+
 #include <QApplication>
-#include <QLabel>
-#include <QMainWindow>
-#include <Eigen/Dense>
+#include <QSurfaceFormat>
 
 int main(int argc, char* argv[])
 {
+    // OpenGL 3.3 core: il massimo comune a Windows e macOS (su Mac OpenGL e' fermo alla 4.1)
+    QSurfaceFormat format;
+    format.setVersion(3, 3);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    format.setDepthBufferSize(24);
+    QSurfaceFormat::setDefaultFormat(format);
+
     QApplication app(argc, argv);
+    app.setApplicationName("Voxelo");
 
-    Eigen::Vector3d p(1.0, 2.0, 3.0);
-
-    QMainWindow window;
-    window.setWindowTitle("Voxelo");
-    window.resize(900, 600);
-    window.setCentralWidget(new QLabel(
-        QString("Setup OK! Eigen vector norm = %1").arg(p.norm()),
-        &window));
-    window.centralWidget()->setStyleSheet("font-size: 20px; qproperty-alignment: AlignCenter;");
+    MainWindow window;
+    window.resize(1100, 720);
     window.show();
 
     return app.exec();
