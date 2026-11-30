@@ -70,7 +70,7 @@ void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud)
     pointCount_ = 0;
     dirty_ = true;
 
-    if (!cloud.empty()) {
+    if (!cloud.isEmpty()) {
         // Le coordinate vengono centrate sull'origine: evita problemi di
         // precisione float con coordinate grandi (es. UTM).
         const auto bb = cloud.boundingBox();

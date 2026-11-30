@@ -49,6 +49,10 @@ target_link_libraries(voxelo PRIVATE
     Qt6::OpenGL
     Qt6::OpenGLWidgets
 )
+
+target_compile_definitions(voxelo PRIVATE
+VOXELO_DATA_DIR="${CMAKE_SOURCE_DIR}/data/point_cloud")
+
 voxelo_set_warnings(voxelo)
 
 # Windows: copia le DLL di Qt accanto all'eseguibile dopo la build

@@ -84,8 +84,12 @@ MainWindow::MainWindow()
 
 void MainWindow::openFileDialog()
 {
+    // Cartella iniziale: data/point_cloud dentro al progetto (creata se manca).
+    const QString startDir = QStringLiteral(VOXELO_DATA_DIR);
+    QDir().mkpath(startDir);
+
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Apri nuvola di punti"), QString(),
+        this, tr("Apri nuvola di punti"), startDir,
         tr("Nuvole di punti (*.ply *.pcd *.xyz *.txt *.pts *.csv);;Tutti i file (*)"));
     if (!path.isEmpty()) loadFile(path);
 }
@@ -108,7 +112,7 @@ void MainWindow::loadFile(const QString& path)
 
 void MainWindow::showCloud(const voxelo::PointCloud& cloud, const QString& description)
 {
-    welcome_->setVisible(cloud.empty());
+    welcome_->setVisible(cloud.isEmpty());
     
     view_->setPointCloud(cloud);
 
