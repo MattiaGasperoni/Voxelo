@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QString>
 
 #include "core/PointCloud.h"
 
@@ -25,4 +26,6 @@ private:
     PointCloudWidget* view_;
     QLabel* info_;
     QLabel* welcome_;
+    voxelo::PointCloud cloud_;
+    QString currentPath_;
 };

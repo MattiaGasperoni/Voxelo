@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include <optional>
 
 namespace voxelo
 {
@@ -36,6 +37,12 @@ struct BoundingBox
 
     // Lunghezza della diagonale: misura sintetica della "scala" della nuvola.
     float diagonal() const { return size().norm(); }
+};
+
+// Orientamento della camera.
+struct CameraOrientation
+{
+    float w{1.f}, x{0.f}, y{0.f}, z{0.f};
 };
 
 // Nuvola di punti 3D.
@@ -163,6 +170,11 @@ public:
         return bb;
     }
 
+    // Orientamento della camera con cui la nuvola va mostrata all'apertura.
+    // Vuoto se non è mai stato salvato (il viewer usa la vista di default).
+    void setCameraOrientation(const CameraOrientation& o) noexcept { cameraOrientation_ = o; }
+    [[nodiscard]] const std::optional<CameraOrientation>& cameraOrientation() const noexcept { return cameraOrientation_; }
+
 private:
     // Verifica l'invariante di classe (usata solo negli assert).
     bool invariantHolds() const noexcept
@@ -170,8 +182,9 @@ private:
         return colors_.empty() || colors_.size() == points_.size();
     }
 
-    std::vector<Eigen::Vector3f> points_;
-    std::vector<Color>           colors_;
+    std::vector<Eigen::Vector3f>     points_;
+    std::vector<Color>               colors_;
+    std::optional<CameraOrientation> cameraOrientation_;
 };
 
 } // namespace voxelo

@@ -66,11 +66,22 @@ PointCloudWidget::~PointCloudWidget()
 
 void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud)
 {
+    // Orientamento salvato nella nuvola (se c'è); prima di resetCamera()!
+    if (const auto& o = cloud.cameraOrientation())
+    {
+        savedRot_ = QQuaternion(o->w, o->x, o->y, o->z).normalized();
+    }
+    else
+    {
+        savedRot_.reset();
+    }
+
     pending_.clear();
     pointCount_ = 0;
     dirty_ = true;
 
-    if (!cloud.isEmpty()) {
+    if (!cloud.isEmpty()) 
+    {
         // Le coordinate vengono centrate sull'origine: evita problemi di
         // precisione float con coordinate grandi (es. UTM).
         const auto bb = cloud.boundingBox();
@@ -80,7 +91,8 @@ void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud)
 
         const auto& pts = cloud.points();
         pending_.reserve(pts.size());
-        for (std::size_t i = 0; i < pts.size(); ++i) {
+        for (std::size_t i = 0; i < pts.size(); ++i) 
+        {
             const Eigen::Vector3f p = pts[i] - center;
             const voxelo::Color c = cloud.hasColors() ? cloud.colors()[i] : heightColor((pts[i].z() - zMin) / zRange);
             pending_.push_back({p.x(), p.y(), p.z(), c.r, c.g, c.b, 255});
@@ -96,19 +108,34 @@ void PointCloudWidget::setPointSize(float pixels)
     update();
 }
 
+
 void PointCloudWidget::resetCamera()
 {
-    // Vista iniziale: stessa angolazione di prima, con Z verso l'alto
-    constexpr float yaw = -2.35f;
-    constexpr float pitch = 0.45f;
-    const QVector3D toEye(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
-    const QVector3D right = QVector3D::crossProduct(-toEye, QVector3D(0.f, 0.f, 1.f)).normalized();
-    const QVector3D up = QVector3D::crossProduct(right, -toEye);
-    rot_ = QQuaternion::fromAxes(right, up, toEye);
+    if (savedRot_) 
+    {
+        rot_ = *savedRot_;
+    } 
+    else 
+    {
+        constexpr float yaw = -2.35f;
+        constexpr float pitch = 0.45f;
+        const QVector3D toEye(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+        const QVector3D right = QVector3D::crossProduct(-toEye, QVector3D(0.f, 0.f, 1.f)).normalized();
+        const QVector3D up = QVector3D::crossProduct(right, -toEye);
+        rot_ = QQuaternion::fromAxes(right, up, toEye);
+    }
 
     target_ = QVector3D(0.f, 0.f, 0.f);
     distance_ = radius_ * 2.6f;
     update();
+}
+
+void PointCloudWidget::saveCameraOrientation()
+{
+    // La camera corrente diventa la vista iniziale di questa nuvola
+    const QQuaternion q = rot_.normalized();
+    savedRot_ = q;
+    emit cameraOrientationSaved({q.scalar(), q.x(), q.y(), q.z()});
 }
 
 void PointCloudWidget::initializeGL()

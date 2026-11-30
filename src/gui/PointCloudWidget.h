@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <vector>
+#include <optional>
 
 // Viewer OpenGL 3.3 core con camera orbitale (asse Z verso l'alto).
 //   Tasto sinistro: ruota   |   Destro / centrale: sposta   |   Rotella: zoom
@@ -26,8 +27,13 @@ public:
     void setPointCloud(const voxelo::PointCloud& cloud);
     void setPointSize(float pixels);
     void resetCamera();
+    void saveCameraOrientation();
 
-protected:
+signals:
+    // Emesso da saveCameraOrientation(): chi possiede la nuvola lo salva con setCameraOrientation()
+    void cameraOrientationSaved(const voxelo::CameraOrientation& orientation);
+
+    protected:
     void initializeGL() override;
     void paintGL() override;
 
@@ -54,7 +60,8 @@ private:
     int pointCount_{0};
 
     // Camera
-    QQuaternion rot_; // orientamento della camera
+    QQuaternion                rot_;      // orientamento della camera
+    std::optional<QQuaternion> savedRot_; // vista iniziale della nuvola corrente
     float distance_{3.f};
     float radius_{1.f}; // raggio della sfera che contiene la nuvola
     QVector3D target_{0.f, 0.f, 0.f};

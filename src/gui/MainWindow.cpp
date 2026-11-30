@@ -18,6 +18,8 @@
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
+#include <QCryptographicHash>
+#include <QSettings>
 
 #include <filesystem>
 
@@ -31,6 +33,14 @@ std::filesystem::path toPath(const QString& s)
 #else
     return std::filesystem::path(s.toStdString()); // UTF-8
 #endif
+}
+
+// Chiave stabile per file: hash del percorso assoluto
+QString orientationKey(const QString& path)
+{
+    const QString abs = QFileInfo(path).absoluteFilePath();
+    const QByteArray h = QCryptographicHash::hash(abs.toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QStringLiteral("cameraOrientation/") + QString::fromLatin1(h);
 }
 
 } // namespace
@@ -58,9 +68,23 @@ MainWindow::MainWindow()
 
     // --- Menu Vista
     auto* viewMenu = menuBar()->addMenu(tr("&Vista"));
+
     auto* resetAct = viewMenu->addAction(tr("&Reset camera"));
     resetAct->setShortcut(QKeySequence(Qt::Key_R));
     connect(resetAct, &QAction::triggered, view_, &PointCloudWidget::resetCamera);
+
+    auto* saveViewAct = viewMenu->addAction(tr("&Salva vista"));
+    saveViewAct->setShortcut(QKeySequence(Qt::Key_V));
+    connect(saveViewAct, &QAction::triggered, view_, &PointCloudWidget::saveCameraOrientation);
+
+    connect(view_, &PointCloudWidget::cameraOrientationSaved, this,
+            [this](const voxelo::CameraOrientation& o) {
+                cloud_.setCameraOrientation(o);
+                if (currentPath_.isEmpty()) return;
+                QSettings("Voxelo", "Voxelo").setValue(
+                    orientationKey(currentPath_),
+                    QVariantList{o.w, o.x, o.y, o.z});
+            });
 
     // --- Toolbar: dimensione dei punti
     auto* toolbar = addToolBar(tr("Vista"));
@@ -100,10 +124,18 @@ void MainWindow::loadFile(const QString& path)
     try {
         QElapsedTimer timer;
         timer.start();
-        const voxelo::PointCloud cloud = voxelo::io::load(toPath(path));
+
+        cloud_ = voxelo::io::load(toPath(path));
+        currentPath_ = path;
+
+        const QVariantList v = QSettings("Voxelo", "Voxelo").value(orientationKey(path)).toList();
+        if (v.size() == 4) {
+            cloud_.setCameraOrientation({v[0].toFloat(), v[1].toFloat(), v[2].toFloat(), v[3].toFloat()});
+        }
+
         const qint64 ms = timer.elapsed();
         QApplication::restoreOverrideCursor();
-        showCloud(cloud, tr("%1 (caricato in %2 ms)").arg(QFileInfo(path).fileName()).arg(ms));
+        showCloud(cloud_, tr("%1 (caricato in %2 ms)").arg(QFileInfo(path).fileName()).arg(ms));
     } catch (const std::exception& e) {
         QApplication::restoreOverrideCursor();
         QMessageBox::critical(this, tr("Errore di caricamento"), QString::fromUtf8(e.what()));
