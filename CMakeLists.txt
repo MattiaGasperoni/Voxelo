@@ -28,6 +28,8 @@ add_library(voxelo_core STATIC
     src/core/PointCloud.h
     src/core/PointCloudIO.h
     src/core/PointCloudIO.cpp
+    src/core/Voxelize.h
+    src/core/Voxelize.cpp
 )
 target_include_directories(voxelo_core PUBLIC src)
 target_link_libraries(voxelo_core PUBLIC Eigen3::Eigen)

@@ -1,5 +1,5 @@
 #include "gui/MainWindow.h"
-
+#include "core/Voxelize.h"
 #include "core/PointCloudIO.h"
 #include "gui/PointCloudWidget.h"
 
@@ -20,6 +20,8 @@
 #include <QVBoxLayout>
 #include <QCryptographicHash>
 #include <QSettings>
+#include <QDir>
+#include <QInputDialog>
 
 #include <filesystem>
 
@@ -78,13 +80,24 @@ MainWindow::MainWindow()
     connect(saveViewAct, &QAction::triggered, view_, &PointCloudWidget::saveCameraOrientation);
 
     connect(view_, &PointCloudWidget::cameraOrientationSaved, this,
-            [this](const voxelo::CameraOrientation& o) {
+            [this](const voxelo::CameraOrientation& o) 
+            {
                 cloud_.setCameraOrientation(o);
+                voxelized_.setCameraOrientation(o);
                 if (currentPath_.isEmpty()) return;
-                QSettings("Voxelo", "Voxelo").setValue(
-                    orientationKey(currentPath_),
-                    QVariantList{o.w, o.x, o.y, o.z});
+                QSettings("Voxelo", "Voxelo").setValue(orientationKey(currentPath_), QVariantList{o.w, o.x, o.y, o.z});
             });
+
+    // --- Menu Pre-Prcessing
+    auto* preprocessingMenu = menuBar()->addMenu(tr("&Pre-Processing"));
+
+    auto* origAct = preprocessingMenu->addAction(tr("&Mostra originale"));
+    origAct->setShortcut(QKeySequence(Qt::Key_O));
+    connect(origAct, &QAction::triggered, this, &MainWindow::showOriginal);
+
+    auto* voxelAct = preprocessingMenu->addAction(tr("&Voxelizza"));
+    voxelAct->setShortcut(QKeySequence(Qt::Key_L));
+    connect(voxelAct, &QAction::triggered, this, &MainWindow::voxelizeDialog);
 
     // --- Toolbar: dimensione dei punti
     auto* toolbar = addToolBar(tr("Vista"));
@@ -127,7 +140,7 @@ void MainWindow::loadFile(const QString& path)
 
         cloud_ = voxelo::io::load(toPath(path));
         currentPath_ = path;
-
+        voxelized_.reset();   // libera la voxelizzazione della nuvola precedente
         const QVariantList v = QSettings("Voxelo", "Voxelo").value(orientationKey(path)).toList();
         if (v.size() == 4) {
             cloud_.setCameraOrientation({v[0].toFloat(), v[1].toFloat(), v[2].toFloat(), v[3].toFloat()});
@@ -136,17 +149,19 @@ void MainWindow::loadFile(const QString& path)
         const qint64 ms = timer.elapsed();
         QApplication::restoreOverrideCursor();
         showCloud(cloud_, tr("%1 (caricato in %2 ms)").arg(QFileInfo(path).fileName()).arg(ms));
-    } catch (const std::exception& e) {
+    } 
+    catch (const std::exception& e) 
+    {
         QApplication::restoreOverrideCursor();
         QMessageBox::critical(this, tr("Errore di caricamento"), QString::fromUtf8(e.what()));
     }
 }
 
-void MainWindow::showCloud(const voxelo::PointCloud& cloud, const QString& description)
+void MainWindow::showCloud(const voxelo::PointCloud& cloud, const QString& description, bool keepCamera)
 {
     welcome_->setVisible(cloud.isEmpty());
     
-    view_->setPointCloud(cloud);
+    view_->setPointCloud(cloud, keepCamera);
 
     const auto size = cloud.boundingBox().size();
     info_->setText(tr("%1  |  %2 punti  |  bbox %3 × %4 × %5  |  %6")
@@ -167,4 +182,42 @@ void MainWindow::dropEvent(QDropEvent* e)
 {
     const auto urls = e->mimeData()->urls();
     if (!urls.isEmpty() && urls.first().isLocalFile()) loadFile(urls.first().toLocalFile());
+}
+
+
+void MainWindow::voxelizeDialog()
+{
+    if (cloud_.isEmpty()) return;
+
+    const double diag = cloud_.boundingBox().diagonal();
+    bool ok = false;
+    const double size = QInputDialog::getDouble(
+        this, tr("Voxelizza"), tr("Lato del voxel (unità della nuvola):"),
+        diag / 200.0, diag * 1e-5, diag, 5, &ok);
+    if (!ok) return;
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    try {
+        QElapsedTimer timer;
+        timer.start();
+        voxelized_ = voxelo::voxelDownsample(cloud_, static_cast<float>(size));
+        const qint64 ms = timer.elapsed();
+        QApplication::restoreOverrideCursor();
+
+        showCloud(voxelized_,
+                  tr("Voxel %1 (%2 ms, originale: %3 punti)")
+                      .arg(size).arg(ms)
+                      .arg(QLocale().toString(static_cast<qulonglong>(cloud_.size()))),
+                  /*keepCamera=*/true);
+    } catch (const std::exception& e) {
+        QApplication::restoreOverrideCursor();
+        QMessageBox::warning(this, tr("Voxelizzazione"), QString::fromUtf8(e.what()));
+    }
+}
+
+void MainWindow::showOriginal()
+{
+    if (cloud_.isEmpty()) return;
+    voxelized_.reset();
+    showCloud(cloud_, QFileInfo(currentPath_).fileName(), /*keepCamera=*/true);
 }

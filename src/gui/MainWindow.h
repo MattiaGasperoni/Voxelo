@@ -21,11 +21,14 @@ protected:
 private:
     void openFileDialog();
     void loadFile(const QString& path);
-    void showCloud(const voxelo::PointCloud& cloud, const QString& description);
+    void voxelizeDialog();
+    void showOriginal();
+    void showCloud(const voxelo::PointCloud& cloud, const QString& description, bool keepCamera = false);
 
     PointCloudWidget* view_;
     QLabel* info_;
     QLabel* welcome_;
     voxelo::PointCloud cloud_;
     QString currentPath_;
+    voxelo::PointCloud voxelized_; 
 };

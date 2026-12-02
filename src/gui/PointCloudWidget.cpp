@@ -64,7 +64,7 @@ PointCloudWidget::~PointCloudWidget()
     doneCurrent();
 }
 
-void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud)
+void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud, bool keepCamera)
 {
     // Orientamento salvato nella nuvola (se c'è); prima di resetCamera()!
     if (const auto& o = cloud.cameraOrientation())
@@ -99,7 +99,14 @@ void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud)
         }
         radius_ = std::max(0.5f * bb.diagonal(), 1e-6f);
     }
-    resetCamera();
+    if (keepCamera) 
+    {
+        update();
+    } 
+    else 
+    {
+        resetCamera();
+    }
 }
 
 void PointCloudWidget::setPointSize(float pixels)

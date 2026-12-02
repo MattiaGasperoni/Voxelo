@@ -24,7 +24,7 @@ public:
     explicit PointCloudWidget(QWidget* parent = nullptr);
     ~PointCloudWidget() override;
 
-    void setPointCloud(const voxelo::PointCloud& cloud);
+    void setPointCloud(const voxelo::PointCloud& cloud, bool keepCamera = false);
     void setPointSize(float pixels);
     void resetCamera();
     void saveCameraOrientation();
