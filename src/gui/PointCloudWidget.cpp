@@ -29,6 +29,18 @@ void main() {
 )";
 
 // Punti tondi: scarta i frammenti fuori dal cerchio inscritto
+const char* kGizmoVertexShader = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 uMvp;
+void main() { gl_Position = uMvp * vec4(aPos, 1.0); }
+)";
+
+const char* kGizmoFragmentShader = R"(#version 330 core
+uniform vec4 uColor;
+out vec4 fragColor;
+void main() { fragColor = uColor; }
+)";
+
 const char* kFragmentShader = R"(#version 330 core
 in vec4 vColor;
 out vec4 fragColor;
@@ -61,6 +73,9 @@ PointCloudWidget::~PointCloudWidget()
     vbo_.destroy();
     vao_.destroy();
     program_.reset();
+    gizmoVbo_.destroy();
+    gizmoVao_.destroy();
+    gizmoProgram_.reset();
     doneCurrent();
 }
 
@@ -79,6 +94,7 @@ void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud, bool keepC
     pending_.clear();
     pointCount_ = 0;
     dirty_ = true;
+    center_.setZero();
 
     if (!cloud.isEmpty()) 
     {
@@ -86,6 +102,7 @@ void PointCloudWidget::setPointCloud(const voxelo::PointCloud& cloud, bool keepC
         // precisione float con coordinate grandi (es. UTM).
         const auto bb = cloud.boundingBox();
         const Eigen::Vector3f center = bb.center();
+        center_ = center.cast<double>();
         const float zMin = bb.min.z();
         const float zRange = std::max(bb.max.z() - bb.min.z(), 1e-6f);
 
@@ -157,6 +174,91 @@ void PointCloudWidget::initializeGL()
     vao_.create();
     vbo_.create();
     vbo_.setUsagePattern(QOpenGLBuffer::StaticDraw);
+
+    gizmoProgram_ = std::make_unique<QOpenGLShaderProgram>();
+    gizmoProgram_->addShaderFromSourceCode(QOpenGLShader::Vertex, kGizmoVertexShader);
+    gizmoProgram_->addShaderFromSourceCode(QOpenGLShader::Fragment, kGizmoFragmentShader);
+    if (!gizmoProgram_->link()) qWarning("Gizmo shader link error: %s", qPrintable(gizmoProgram_->log()));
+    gizmoVao_.create();
+    gizmoVbo_.create();
+    gizmoVbo_.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+}
+
+void PointCloudWidget::setCutPlanes(const std::vector<voxelo::CutPlane>& planes, int selected)
+{
+    cutPlanes_ = planes;
+    cutSelected_ = selected;
+    update();
+}
+
+void PointCloudWidget::clearCutPlanes()
+{
+    cutPlanes_.clear();
+    cutSelected_ = -1;
+    update();
+}
+
+void PointCloudWidget::drawGizmo(GLenum mode, const std::vector<QVector3D>& verts, const QVector4D& color)
+{
+    gizmoProgram_->setUniformValue("uColor", color);
+    gizmoVbo_.bind();
+    gizmoVbo_.allocate(verts.data(), static_cast<int>(verts.size() * sizeof(QVector3D)));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(QVector3D), nullptr);
+    glDrawArrays(mode, 0, static_cast<int>(verts.size()));
+    gizmoVbo_.release();
+}
+
+// Disegna ogni piano come quadrato semitrasparente + contorno + freccia sul lato mantenuto.
+// Sempre sopra i punti (niente depth test), cosi' resta visibile anche a piano "dentro" la nuvola.
+void PointCloudWidget::drawCutPlanes(const QMatrix4x4& mvp)
+{
+    if (cutPlanes_.empty() || !gizmoProgram_) return;
+
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    gizmoProgram_->bind();
+    gizmoProgram_->setUniformValue("uMvp", mvp);
+    gizmoVao_.bind();
+
+    auto toQ = [](const Eigen::Vector3d& v) {
+        return QVector3D(static_cast<float>(v.x()), static_cast<float>(v.y()), static_cast<float>(v.z()));
+    };
+    const double half = radius_;
+
+    for (std::size_t i = 0; i < cutPlanes_.size(); ++i) {
+        const voxelo::CutPlane& pl = cutPlanes_[i];
+        const bool selected = static_cast<int>(i) == cutSelected_;
+
+        const Eigen::Matrix3d R = pl.rotation();
+        const Eigen::Vector3d u = R.col(0) * half, v = R.col(1) * half;
+        const Eigen::Vector3d o = pl.origin - center_;
+
+        const QVector3D a = toQ(o - u - v), b = toQ(o + u - v), c = toQ(o + u + v), d = toQ(o - u + v);
+        drawGizmo(GL_TRIANGLES, {a, b, c, a, c, d},
+                  selected ? QVector4D(0.30f, 0.60f, 1.f, 0.20f) : QVector4D(0.7f, 0.7f, 0.7f, 0.10f));
+        drawGizmo(GL_LINE_LOOP, {a, b, c, d},
+                  selected ? QVector4D(0.45f, 0.75f, 1.f, 1.f) : QVector4D(0.7f, 0.7f, 0.7f, 0.6f));
+
+        // Freccia verde: dal centro del piano verso il lato che viene mantenuto
+        const Eigen::Vector3d n = pl.keepNormal();
+        const Eigen::Vector3d tip = o + n * (0.30 * half);
+        const Eigen::Vector3d head = 0.07 * half * R.col(0);
+        const Eigen::Vector3d headB = 0.07 * half * R.col(1);
+        const Eigen::Vector3d base = tip - n * (0.08 * half);
+        drawGizmo(GL_LINES,
+                  {toQ(o), toQ(tip),
+                   toQ(tip), toQ(base + head), toQ(tip), toQ(base - head),
+                   toQ(tip), toQ(base + headB), toQ(tip), toQ(base - headB)},
+                  selected ? QVector4D(0.25f, 0.95f, 0.45f, 1.f) : QVector4D(0.25f, 0.95f, 0.45f, 0.5f));
+    }
+
+    gizmoVao_.release();
+    gizmoProgram_->release();
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
 }
 
 void PointCloudWidget::uploadPending()
@@ -217,6 +319,8 @@ void PointCloudWidget::paintGL()
     glDrawArrays(GL_POINTS, 0, pointCount_);
     vao_.release();
     program_->release();
+
+    drawCutPlanes(proj * viewMatrix());
 }
 
 void PointCloudWidget::mousePressEvent(QMouseEvent* e)

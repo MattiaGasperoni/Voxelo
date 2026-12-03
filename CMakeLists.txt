@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_AUTOMOC ON)
-
+# FROCIO
 # MSVC: sorgenti UTF-8 (accenti nelle stringhe)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 
@@ -30,6 +30,8 @@ add_library(voxelo_core STATIC
     src/core/PointCloudIO.cpp
     src/core/Voxelize.h
     src/core/Voxelize.cpp
+    src/core/PlaneCut.h
+    src/core/PlaneCut.cpp
 )
 target_include_directories(voxelo_core PUBLIC src)
 target_link_libraries(voxelo_core PUBLIC Eigen3::Eigen)
@@ -44,6 +46,8 @@ add_executable(voxelo
     src/gui/MainWindow.cpp
     src/gui/PointCloudWidget.h
     src/gui/PointCloudWidget.cpp
+    src/gui/CutPanel.h
+    src/gui/CutPanel.cpp
 )
 target_link_libraries(voxelo PRIVATE
     voxelo_core

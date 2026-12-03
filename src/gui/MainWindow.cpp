@@ -1,6 +1,8 @@
 #include "gui/MainWindow.h"
+#include "core/PlaneCut.h"
 #include "core/Voxelize.h"
 #include "core/PointCloudIO.h"
+#include "gui/CutPanel.h"
 #include "gui/PointCloudWidget.h"
 
 #include <QAction>
@@ -48,7 +50,7 @@ QString orientationKey(const QString& path)
 } // namespace
 
 MainWindow::MainWindow()
-    : view_(new PointCloudWidget(this)), info_(new QLabel(this)), welcome_(new QLabel(view_))
+    : view_(new PointCloudWidget(this)), info_(new QLabel(this)), welcome_(new QLabel(view_)), cutPanel_(new CutPanel(this))
 {
     setWindowTitle("Voxelo");
     setCentralWidget(view_);
@@ -83,12 +85,12 @@ MainWindow::MainWindow()
             [this](const voxelo::CameraOrientation& o) 
             {
                 cloud_.setCameraOrientation(o);
-                voxelized_.setCameraOrientation(o);
+                processed_.setCameraOrientation(o);
                 if (currentPath_.isEmpty()) return;
                 QSettings("Voxelo", "Voxelo").setValue(orientationKey(currentPath_), QVariantList{o.w, o.x, o.y, o.z});
             });
 
-    // --- Menu Pre-Prcessing
+    // --- Menu Pre-Processing
     auto* preprocessingMenu = menuBar()->addMenu(tr("&Pre-Processing"));
 
     auto* origAct = preprocessingMenu->addAction(tr("&Mostra originale"));
@@ -98,6 +100,20 @@ MainWindow::MainWindow()
     auto* voxelAct = preprocessingMenu->addAction(tr("&Voxelizza"));
     voxelAct->setShortcut(QKeySequence(Qt::Key_L));
     connect(voxelAct, &QAction::triggered, this, &MainWindow::voxelizeDialog);
+
+    auto* cutAct = preprocessingMenu->addAction(tr("&Taglia con un Piano di Taglio"));
+    cutAct->setShortcut(QKeySequence(Qt::Key_C));
+    connect(cutAct, &QAction::triggered, this, &MainWindow::cutWithSlicingPlanes);
+
+    // Pannello dei piani di taglio (nascosto finche' non serve)
+    addDockWidget(Qt::RightDockWidgetArea, cutPanel_);
+    cutPanel_->hide();
+    connect(cutPanel_, &CutPanel::planesChanged, view_, &PointCloudWidget::setCutPlanes);
+    connect(cutPanel_, &CutPanel::applyRequested, this, &MainWindow::applyCut);
+    connect(cutPanel_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (!visible) view_->clearCutPlanes(); // pannello chiuso: spariscono anche i piani dalla vista
+    });
+
 
     // --- Toolbar: dimensione dei punti
     auto* toolbar = addToolBar(tr("Vista"));
@@ -111,7 +127,7 @@ MainWindow::MainWindow()
     connect(slider, &QSlider::valueChanged, this, [this](int v) { view_->setPointSize(static_cast<float>(v)); });
 
     // Messaggio di benvenuto sopra il viewer
-    welcome_->setText(tr("Nessuna nuvola caricata\nApri un file (Ctrl+O) o trascinalo qui"));
+    welcome_->setText(tr("Nessuna nuvola caricata\nApri un file (Ctrl+O)/(cmd+O) o trascinalo qui"));
     welcome_->setAlignment(Qt::AlignCenter);
     welcome_->setAttribute(Qt::WA_TransparentForMouseEvents); // il mouse passa al viewer
     welcome_->setStyleSheet("color: #8a93a6; font-size: 20px; background: transparent;");
@@ -140,7 +156,8 @@ void MainWindow::loadFile(const QString& path)
 
         cloud_ = voxelo::io::load(toPath(path));
         currentPath_ = path;
-        voxelized_.reset();   // libera la voxelizzazione della nuvola precedente
+        processed_.reset();   // libera le elaborazioni della nuvola precedente
+        cutPanel_->hide();
         const QVariantList v = QSettings("Voxelo", "Voxelo").value(orientationKey(path)).toList();
         if (v.size() == 4) {
             cloud_.setCameraOrientation({v[0].toFloat(), v[1].toFloat(), v[2].toFloat(), v[3].toFloat()});
@@ -189,7 +206,7 @@ void MainWindow::voxelizeDialog()
 {
     if (cloud_.isEmpty()) return;
 
-    const double diag = cloud_.boundingBox().diagonal();
+    const double diag = current().boundingBox().diagonal();
     bool ok = false;
     const double size = QInputDialog::getDouble(
         this, tr("Voxelizza"), tr("Lato del voxel (unità della nuvola):"),
@@ -200,14 +217,16 @@ void MainWindow::voxelizeDialog()
     try {
         QElapsedTimer timer;
         timer.start();
-        voxelized_ = voxelo::voxelDownsample(cloud_, static_cast<float>(size));
+        voxelo::PointCloud result = voxelo::voxelDownsample(current(), static_cast<float>(size));
+        const qulonglong before = static_cast<qulonglong>(current().size());
+        processed_ = std::move(result);
         const qint64 ms = timer.elapsed();
         QApplication::restoreOverrideCursor();
 
-        showCloud(voxelized_,
-                  tr("Voxel %1 (%2 ms, originale: %3 punti)")
+        showCloud(processed_,
+                  tr("Voxel %1 (%2 ms, prima: %3 punti)")
                       .arg(size).arg(ms)
-                      .arg(QLocale().toString(static_cast<qulonglong>(cloud_.size()))),
+                      .arg(QLocale().toString(before)),
                   /*keepCamera=*/true);
     } catch (const std::exception& e) {
         QApplication::restoreOverrideCursor();
@@ -218,6 +237,54 @@ void MainWindow::voxelizeDialog()
 void MainWindow::showOriginal()
 {
     if (cloud_.isEmpty()) return;
-    voxelized_.reset();
+    processed_.reset();
+    cutPanel_->hide();
     showCloud(cloud_, QFileInfo(currentPath_).fileName(), /*keepCamera=*/true);
+}
+
+void MainWindow::cutWithSlicingPlanes()
+{
+    if (current().isEmpty()) return;
+
+    // Stesso tasto per aprire e chiudere il pannello
+    if (cutPanel_->isVisible()) {
+        cutPanel_->hide();
+        return;
+    }
+    cutPanel_->start(current().boundingBox());
+    cutPanel_->show();
+    cutPanel_->raise();
+}
+
+void MainWindow::applyCut(const std::vector<voxelo::CutPlane>& planes)
+{
+    if (current().isEmpty() || planes.empty()) return;
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    try {
+        QElapsedTimer timer;
+        timer.start();
+        voxelo::PointCloud result = voxelo::cutPointCloud(current(), planes);
+        const qint64 ms = timer.elapsed();
+        QApplication::restoreOverrideCursor();
+
+        if (result.isEmpty()) {
+            // Il pannello resta aperto: l'utente puo' correggere i piani
+            QMessageBox::information(this, tr("Taglio"),
+                                     tr("Con questi piani non resterebbe nessun punto: il taglio non e' stato applicato."));
+            return;
+        }
+
+        const qulonglong before = static_cast<qulonglong>(current().size());
+        processed_ = std::move(result);
+        cutPanel_->hide();
+
+        showCloud(processed_,
+                  tr("Taglio con %1 piani (%2 ms, prima: %3 punti)")
+                      .arg(planes.size()).arg(ms).arg(QLocale().toString(before)),
+                  /*keepCamera=*/true);
+    } catch (const std::exception& e) {
+        QApplication::restoreOverrideCursor();
+        QMessageBox::warning(this, tr("Taglio"), QString::fromUtf8(e.what()));
+    }
 }
